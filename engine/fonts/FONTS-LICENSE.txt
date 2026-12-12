@@ -1,0 +1,1 @@
+Fonts in this folder (Anton, Bebas Neue, Luckiest Guy, Montserrat) are from Google Fonts and are licensed under the SIL Open Font License 1.1 (https://openfontlicense.org). They may be bundled and redistributed with software.

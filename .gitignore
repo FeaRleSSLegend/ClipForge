@@ -1,0 +1,31 @@
+# environment
+.venv/
+__pycache__/
+*.pyc
+
+# everything ClipForge makes or downloads: projects, renders, accounts, API keys, models
+workspace/
+*.db
+cookies.txt
+
+# your own logos and music (keep the READMEs)
+brand/*
+!brand/README.txt
+music/*
+!music/README.txt
+
+# media
+*.mp4
+*.mkv
+*.webm
+*.mov
+*.m4a
+
+# secrets and local junk
+.env
+.env.*
+!.env.example
+*.log
+_debug_frames/
+.DS_Store
+Thumbs.db

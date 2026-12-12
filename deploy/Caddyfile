@@ -1,0 +1,12 @@
+{DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 4GB
+	}
+	reverse_proxy 127.0.0.1:8765 {
+		transport http {
+			read_timeout 30m
+			write_timeout 30m
+		}
+	}
+}
