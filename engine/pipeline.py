@@ -266,9 +266,35 @@ def analyze(pid: str):
         lap("moments")
         update_meta(pid, status="ready", stage="done", progress=1.0, message="Clips ready")
         threading.Thread(target=precompute_framing, args=(pid,), daemon=True).start()
+        _stat("video_analysed", pid, timings)
     except Exception as e:
         traceback.print_exc()
         update_meta(pid, status="error", error=str(e)[:1500], message="Failed")
+        _stat("analysis_failed", pid, timings, error=e)
+
+
+def _stat(event: str, pid: str, timings: dict, error: Exception | None = None):
+    """Anonymous numbers only (see engine/telemetry.py); does nothing unless the person opted in."""
+    try:
+        from . import telemetry
+        m = get_meta(pid) or {}
+        src = str(m.get("source", ""))
+        props = {"video_minutes": round((m.get("duration") or 0) / 60, 1),
+                 "source": "link" if src.startswith("http") else "upload" if "upload_" in str(m.get("video_path", "")) else "file",
+                 "content_type": resolve_profile(m) if m else "general",
+                 "seconds": round(sum(v for v in timings.values() if isinstance(v, (int, float))), 1),
+                 "clips": len(get_clips(pid)) if error is None else 0}
+        for k in ("download_audio", "transcribe", "audio", "moments"):
+            if k in timings:
+                props[k + "_s"] = timings[k]
+        if error is not None:
+            msg = str(error).lower()
+            props["stage"] = str(m.get("stage", ""))[:20]
+            props["reason"] = ("limit" if "limit" in msg else "youtube_blocked" if "bot" in msg or "blocked" in msg
+                               else "download" if "download" in msg else "other")
+        telemetry.track(event, **props)
+    except Exception:
+        pass
 
 
 def find_and_save(pid: str, opts: dict | None = None) -> list[dict]:

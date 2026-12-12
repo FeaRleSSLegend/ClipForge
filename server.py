@@ -38,7 +38,7 @@ def _load_dotenv(path: Path):
 
 _load_dotenv(ROOT / ".env")   # before the engine reads CLIPFORGE_HOME etc.
 
-from engine import auth as authmod, captions, fx, grade, llm, pipeline, render  # noqa: E402
+from engine import appinfo, auth as authmod, captions, fx, grade, llm, pipeline, render, telemetry  # noqa: E402
 from engine.transcribe import all_words  # noqa: E402
 from engine.util import FONTS_DIR, ffmpeg_bin, read_json, run  # noqa: E402
 
@@ -228,6 +228,70 @@ def me(w: dict = Depends(who)):
     ipk = w["ip"] if w["role"] == "guest" else None
     return {"user": w["user"], "role": w["role"], "mode": MODE, "local": w["owner"] == "local",
             "limits": lim, "used": {k: AUTH.used(w["owner"], k, ipk) for k in ("projects", "renders")}}
+
+
+# ---------------- desktop: usage stats consent, update check, app info ----------------
+@app.get("/api/app")
+def app_info(w: dict = Depends(who)):
+    t = telemetry.state() if w["owner"] == "local" else {}
+    return {"version": appinfo.VERSION, "desktop": os.environ.get("CLIPFORGE_DESKTOP") == "1",
+            "feedback_url": appinfo.FEEDBACK_URL, "download_url": appinfo.DOWNLOAD_URL,
+            "stats_available": w["owner"] == "local" and telemetry.available(),
+            "stats_consent": t.get("consent"), "data_dir": str(pipeline.HOME) if w["owner"] == "local" else ""}
+
+
+class Consent(BaseModel):
+    yes: bool
+
+
+@app.post("/api/app/stats")
+def set_stats(c: Consent, w: dict = Depends(who)):
+    if w["owner"] != "local":
+        raise HTTPException(403, "Only on your own computer")
+    telemetry.set_consent(c.yes)
+    return {"stats_consent": c.yes}
+
+
+_UPDATE = {"t": 0.0, "data": None}
+
+
+@app.get("/api/app/update")
+def update_check():
+    """Newest release on GitHub (cached 6 h). Quietly says 'no update' when offline or the repo is private."""
+    if time.time() - _UPDATE["t"] < 6 * 3600 and _UPDATE["data"] is not None:
+        return _UPDATE["data"]
+    out = {"current": appinfo.VERSION, "latest": None, "update": False, "url": appinfo.DOWNLOAD_URL, "notes": ""}
+    try:
+        import urllib.request
+        req = urllib.request.Request(appinfo.UPDATE_URL, headers={"Accept": "application/vnd.github+json",
+                                                                  "User-Agent": "ClipForge/" + appinfo.VERSION})
+        with urllib.request.urlopen(req, timeout=6) as r:
+            rel = json.loads(r.read().decode())
+        tag = str(rel.get("tag_name", "")).lstrip("vV")
+
+        def parts(v):
+            return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
+        out.update(latest=tag, update=parts(tag) > parts(appinfo.VERSION), url=rel.get("html_url") or out["url"],
+                   notes=str(rel.get("body") or "")[:600])
+    except Exception:
+        pass
+    _UPDATE.update(t=time.time(), data=out)
+    return out
+
+
+@app.get("/api/gpu")
+def gpu_status(w: dict = Depends(who)):
+    from engine import gpupack
+    return gpupack.status()
+
+
+@app.post("/api/gpu/install")
+def gpu_install(w: dict = Depends(who)):
+    if w["owner"] != "local":
+        raise HTTPException(403, "Only on your own computer")
+    from engine import gpupack
+    gpupack.install_async()
+    return gpupack.status()
 
 
 @app.get("/api/options")
@@ -456,6 +520,7 @@ def _slug(s: str) -> str:
 
 
 def _do_render(jid: str, pid: str, cid: str, settings: dict):
+    t0 = time.time()
     try:
         _job_update(jid, status="running", message="Starting")
         d = pipeline.pdir(pid)
@@ -474,9 +539,15 @@ def _do_render(jid: str, pid: str, cid: str, settings: dict):
                                  {**settings, "_profile": pipeline.resolve_profile(m)}, pipeline.CACHE, prog)
         pipeline.save_clip_settings(pid, cid, settings)
         _job_update(jid, status="done", progress=1.0, message="Done", file=name, result=res)
+        settings = {**render.DEFAULTS, **settings}
+        telemetry.track("clip_rendered", aspect=str(settings.get("aspect", "9:16")), quality=str(settings.get("quality", "")),
+                        captions=bool(settings.get("captions", True)), hook=bool(settings.get("hook_on")),
+                        zoom=str(settings.get("zoom", "")), seconds=round(time.time() - t0, 1),
+                        clip_seconds=round(float(clip.get("end", 0)) - float(clip.get("start", 0)), 1))
     except Exception as e:
         traceback.print_exc()
         _job_update(jid, status="error", message=str(e)[:1500])
+        telemetry.track("render_failed")
 
 
 class RenderReq(BaseModel):

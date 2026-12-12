@@ -54,6 +54,36 @@ async function boot() {
   await loadMe();
   route();
   window.addEventListener('hashchange', route);
+  loadApp();
+}
+// ---------------- desktop app: stats consent, updates, feedback ----------------
+function openExternal(url) {
+  if (window.pywebview && window.pywebview.api && window.pywebview.api.open_external) window.pywebview.api.open_external(url);
+  else window.open(url, '_blank', 'noopener');
+}
+async function loadApp() {
+  try { S.app = await api('/api/app') } catch (e) { return }
+  if (S.app.feedback_url) $('#feedbackBtn').classList.remove('hidden');
+  if (S.app.stats_available && S.app.stats_consent === null) setTimeout(askStats, 600);
+  try {
+    const u = await api('/api/app/update');
+    if (u.update) {
+      const t = toast('', 20000);
+      t.innerHTML = `ClipForge ${esc(u.latest)} is out (you have ${esc(u.current)}). <a href="#" style="color:var(--acc);font-weight:650" onclick="openExternal('${esc(u.url)}');return false">Download it</a>`;
+    }
+  } catch (e) {}
+}
+function askStats() {
+  if (!$('#modal').classList.contains('hidden')) return setTimeout(askStats, 4000);   // don't interrupt another dialog
+  $('#modalcard').innerHTML = `<h3>Help improve ClipForge?</h3>
+    <p class="muted">Send anonymous usage numbers, like how long a video took to analyse or how many clips you rendered. It helps decide what to fix and build next.</p>
+    <p class="fine">Your videos, titles, links and transcripts never leave this computer. You can change this anytime in Settings.</p>
+    <div class="actions"><button class="btn ghost" onclick="answerStats(false)">No thanks</button><button class="btn primary" onclick="answerStats(true)">Send anonymous stats</button></div>`;
+  $('#modal').classList.remove('hidden');
+}
+async function answerStats(yes) {
+  closeModal();
+  try { await api('/api/app/stats', { method: 'POST', body: { yes } }); S.app.stats_consent = yes; toast(yes ? 'Thanks. Anonymous stats are on.' : 'Okay. Nothing will be sent.') } catch (e) {}
 }
 // ---------------- account ----------------
 async function loadMe() {
@@ -64,7 +94,7 @@ async function loadMe() {
   $('#src').placeholder = me.local ? 'Paste a YouTube link, or a file path on this computer' : 'Paste a YouTube or video link';
   const acc = $('#account');
   if (me.user) acc.innerHTML = `<button class="avatar" onclick="openAccountMenu(event)" aria-label="Account">${esc((me.user.name || me.user.email)[0].toUpperCase())}</button>`;
-  else acc.innerHTML = `<button class="btn ghost" onclick="openAuth('login')">Sign in</button>${me.local ? '' : `<button class="btn primary" onclick="openAuth('signup')">Create account</button>`}`;
+  else acc.innerHTML = me.local ? '' : `<button class="btn ghost" onclick="openAuth('login')">Sign in</button><button class="btn primary" onclick="openAuth('signup')">Create account</button>`;
   const q = $('#quota');
   if (me.role === 'guest') {
     const L = me.limits, left = Math.max(0, L.projects - me.used.projects);
@@ -777,15 +807,34 @@ async function openSettings() {
     <div class="f"><label>Model</label><input id="s_model" value="${esc(l.model || '')}" placeholder="${h.ollama && h.ollama.length ? 'Ollama models: ' + h.ollama.join(', ') : 'e.g. llama3.1 / claude-haiku-5-5 / gpt-4o-mini'}"></div>
     <div class="f"><label>Anthropic API key</label><input id="s_ak" type="password" value="${esc(l.anthropic_key || '')}"></div>
     <div class="f"><label>OpenAI API key</label><input id="s_ok" type="password" value="${esc(l.openai_key || '')}"></div>
-    <span class="fine">Keys are stored on the server, in workspace/config.json. Only the admin can see this page.</span>
+    <span class="fine">${S.me && S.me.local ? 'Keys are stored only on this computer.' : 'Keys are stored on the server. Only the admin can see this page.'}</span>
     <div class="f"><label>Laughter detector</label><label class="toggle"><input id="s_yam" type="checkbox" ${c.use_yamnet ? 'checked' : ''}> Use the AI sound classifier (YAMNet, downloads 4 MB once)</label></div>
     <div class="f"><label>Use cookies from browser (only if YouTube asks you to sign in)</label>
       <select id="s_ck">${['', 'firefox', 'edge', 'chrome', 'brave', 'opera'].map(b => `<option value="${b}" ${c.cookies_browser === b ? 'selected' : ''}>${b || 'Off'}</option>`).join('')}</select></div>
-    <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveSettings()">Save settings</button></div>`;
+    <div id="s_gpu"></div>
+    ${S.app && S.app.stats_available ? `<div class="f"><label>Usage stats</label><label class="toggle"><input id="s_stats" type="checkbox" ${S.app.stats_consent ? 'checked' : ''}> Send anonymous usage numbers (never your videos, titles or links)</label></div>` : ''}
+    ${S.app && S.app.data_dir ? `<div class="f"><label>Your projects, music and logos</label><div class="row"><span class="fine" style="word-break:break-all">${esc(S.app.data_dir)}</span>${window.pywebview ? `<button class="btn ghost sm" onclick="window.pywebview.api.open_folder(S.app.data_dir)">Open folder</button>` : ''}</div></div>` : ''}
+    <div class="actions"><span class="fine" style="margin-right:auto;align-self:center">ClipForge ${esc((S.app && S.app.version) || '')}</span><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveSettings()">Save settings</button></div>`;
   $('#modal').classList.remove('hidden');
+  renderGpu();
 }
+async function renderGpu() {
+  const el = $('#s_gpu'); if (!el) return;
+  let g; try { g = await api('/api/gpu') } catch (e) { return }
+  if (!g.supported || !g.nvidia) { el.innerHTML = ''; return }
+  if (g.ready) { el.innerHTML = `<div class="f"><label>GPU acceleration</label><span class="small" style="color:var(--good)">On: transcription uses your NVIDIA GPU.</span></div>`; return }
+  el.innerHTML = `<div class="f"><label>GPU acceleration</label>
+    <span class="fine">Your computer has an NVIDIA GPU. Download NVIDIA's GPU pack (about 1.3 GB, once) and transcription gets around 10x faster.</span>
+    ${g.running ? `<div class="bar"><i style="width:${(g.progress * 100).toFixed(1)}%"></i></div><span class="fine">${esc(g.message)}</span>`
+      : `<div class="row"><button class="btn ghost sm" onclick="installGpu()">Download GPU pack</button>${g.error ? `<span class="small" style="color:var(--bad)">${esc(g.error)}</span>` : ''}</div>`}</div>`;
+  if (g.running) setTimeout(renderGpu, 1500);
+  else if (g.message === 'GPU pack installed') toast('GPU pack installed. Your next video will use the GPU.');
+}
+async function installGpu() { await api('/api/gpu/install', { method: 'POST' }); renderGpu() }
 async function saveSettings() {
   await api('/api/config', { method: 'POST', body: { use_yamnet: $('#s_yam').checked, cookies_browser: $('#s_ck').value, llm: { provider: $('#s_prov').value, model: $('#s_model').value.trim(), anthropic_key: $('#s_ak').value.trim(), openai_key: $('#s_ok').value.trim() } } });
+  const st = $('#s_stats');
+  if (st && S.app && st.checked !== !!S.app.stats_consent) { await api('/api/app/stats', { method: 'POST', body: { yes: st.checked } }); S.app.stats_consent = st.checked }
   closeModal(); toast('Saved. Applies to new scans (use Re-scan on existing projects).');
 }
 $('#vid').addEventListener('pause', () => tick());

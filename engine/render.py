@@ -3,6 +3,7 @@ progress bar, colour grade, animated captions, hook title and text overlays, lou
 from __future__ import annotations
 
 import math
+import os
 import shutil
 import subprocess
 import wave
@@ -58,7 +59,7 @@ def _out_size(aspect: str, quality: str) -> tuple[int, int]:
     return W, H
 
 
-MUSIC_DIR = Path(__file__).resolve().parent.parent / "music"
+MUSIC_DIR = Path(os.environ.get("CLIPFORGE_MUSIC_DIR") or Path(__file__).resolve().parent.parent / "music")
 
 
 def list_music() -> list[str]:
@@ -377,7 +378,7 @@ def _get_tracks_locked(src, segs, scene_cuts, project_dir: Path, cache_dir: Path
         return plans
 
 
-BRAND_DIR = Path(__file__).resolve().parent.parent / "brand"
+BRAND_DIR = Path(os.environ.get("CLIPFORGE_BRAND_DIR") or Path(__file__).resolve().parent.parent / "brand")
 
 
 def list_logos() -> list[str]:

@@ -29,3 +29,9 @@ music/*
 _debug_frames/
 .DS_Store
 Thumbs.db
+
+# Windows build output
+.build-venv/
+build/
+dist/
+packaging/bin/

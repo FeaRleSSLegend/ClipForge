@@ -38,7 +38,13 @@ Paste a YouTube link (or upload a sermon, stream or podcast). ClipForge transcri
 - **Accounts:** people can sign up, or try it as a guest with daily limits. The first account on a server is the admin.
 - Optional **AI editor** (Ollama, Claude or OpenAI) re-grades the top clips and writes punchier hooks.
 
-## Quick start (Windows)
+## Download (Windows)
+
+Grab **ClipForge-Setup.exe** from the [latest release](https://github.com/FeaRleSSLegend/ClipForge/releases/latest), run it, and open ClipForge from the Start menu. Nothing else to install: ffmpeg and everything it needs come inside.
+Your videos are processed on your own computer and never uploaded anywhere. Projects are kept in `%LOCALAPPDATA%\ClipForge`.
+Have an NVIDIA GPU? Open **Settings → Download GPU pack** once (about 1.3 GB) for roughly 10x faster transcription.
+
+## Run from source (Windows)
 
 1. Install [Python 3.11+](https://www.python.org/downloads/).
 2. Double-click **`setup.bat`** once. It creates a virtual environment, installs the Python packages, and installs ffmpeg and Deno with winget if they're missing.
@@ -56,6 +62,20 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt mediapipe
 python server.py
 ```
+
+## Building the installer
+
+```
+build_windows.bat
+```
+It creates a build environment, downloads ffmpeg and Deno, freezes the app with PyInstaller and, if [Inno Setup](https://jrsoftware.org/isinfo.php) is installed (`winget install JRSoftware.InnoSetup`), makes `dist\ClipForge-Setup-<version>.exe`.
+Before a release, set the version, feedback link and (optional) PostHog key in `engine/appinfo.py`, then attach the installer to a GitHub release tagged `v<version>`. Installed copies check that release page and offer the update.
+
+`run_desktop.bat` opens the source version in its own window instead of the browser.
+
+## Privacy and usage stats
+
+ClipForge never uploads your videos, titles, links or transcripts. If a PostHog key is set in `engine/appinfo.py`, the app asks once, on first launch, whether to send **anonymous** usage numbers (app opened, video length in minutes, how long analysis took, clips rendered, OS and whether a GPU is present) tagged with a random install id. Saying no sends nothing, and it can be changed any time in Settings. See `engine/telemetry.py` for exactly what is sent.
 
 ## Configuration
 
@@ -103,6 +123,8 @@ python cli.py path/to/talk.mp4 --list
 engine/    ingest  transcribe  audio  vision  moments  fx  captions  grade  render  llm  pipeline  auth
 web/       index.html  app.js  style.css          (plain HTML/JS, no build step)
 server.py  FastAPI server and API
+desktop.py the desktop app: runs the server and shows it in its own window
+packaging/ PyInstaller recipe, Inno Setup installer script, app icon
 cli.py     command-line version
 deploy/    EC2 setup script, Caddy config, hosting guide
 tests/     synthetic test-video generator used during development

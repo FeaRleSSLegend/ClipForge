@@ -30,6 +30,11 @@ _add_cuda_dll_dirs()
 
 
 def _load(model_size: str):
+    try:  # CUDA libraries from the optional GPU pack (installed app)
+        from . import gpupack
+        gpupack.add_dll_dirs()
+    except Exception:
+        pass
     key = model_size
     if key in _MODEL_CACHE:
         return _MODEL_CACHE[key]
