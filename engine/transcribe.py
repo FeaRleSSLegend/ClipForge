@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 
 from .util import load_audio, probe
 
@@ -29,6 +30,26 @@ def _add_cuda_dll_dirs():
 _add_cuda_dll_dirs()
 
 
+def _cuda_libs_present() -> bool:
+    """Only try the GPU when NVIDIA's runtime files can actually be loaded.
+    If they're missing, CTranslate2 doesn't raise an error: on Windows it ends the whole process."""
+    try:
+        import ctranslate2
+        if ctranslate2.get_cuda_device_count() <= 0:
+            return False
+    except Exception:
+        return False
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    for dll in ("cublas64_12.dll", "cublasLt64_12.dll", "cudnn64_9.dll", "cudnn_ops64_9.dll", "cudnn_cnn64_9.dll"):
+        try:
+            ctypes.WinDLL(dll)
+        except OSError:
+            return False
+    return True
+
+
 def _load(model_size: str):
     try:  # CUDA libraries from the optional GPU pack (installed app)
         from . import gpupack
@@ -44,7 +65,7 @@ def _load(model_size: str):
     errs = []
     want = os.environ.get("CLIPFORGE_DEVICE", "auto")
     attempts = []
-    if want in ("auto", "cuda"):
+    if want == "cuda" or (want == "auto" and _cuda_libs_present()):
         attempts.append(("cuda", "float16"))
     attempts.append(("cpu", "int8"))
     for dev, ct in attempts:

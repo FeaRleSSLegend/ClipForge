@@ -131,6 +131,12 @@ def _job_update(jid, **kw):
 
 
 # ---------------- health / options / config ----------------
+@app.get("/api/ping")
+def ping():
+    """Instant 'I'm up' for the desktop launcher (health does real checks and can be slow on first run)."""
+    return {"clipforge": True, "version": appinfo.VERSION}
+
+
 @app.get("/api/health")
 def health():
     h = {"ffmpeg": False, "libass": False, "whisper": False, "yt_dlp": False, "cuda": False, "ollama": []}
@@ -634,6 +640,35 @@ def reveal(pid: str, name: str, w: dict = Depends(who)):
 
         subprocess.Popen(["explorer", "/select,", str(f)])
     return {"path": str(f)}
+
+
+# ---------------- projects left half-done when the app last closed ----------------
+def _mark_interrupted():
+    for m in pipeline.list_projects():
+        if m.get("status") in ("running", "queued"):
+            pipeline.update_meta(m["id"], status="error", message="Interrupted",
+                                 error="ClipForge closed before this finished. Click Try again to carry on.")
+
+
+_mark_interrupted()
+
+
+@app.on_event("startup")
+async def _quiet_resets():
+    """The video player cancels chunk downloads all the time (seeking, switching clips). On Windows asyncio logs
+    each one as 'ConnectionResetError: forcibly closed', which buries real errors in the log: ignore those."""
+    import asyncio
+    loop = asyncio.get_running_loop()
+    default = loop.get_exception_handler()
+
+    def handler(lp, ctx):
+        if isinstance(ctx.get("exception"), (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            return
+        if default is None:
+            lp.default_exception_handler(ctx)
+        else:
+            default(lp, ctx)
+    loop.set_exception_handler(handler)
 
 
 # ---------------- clean-up of old projects (hosted) ----------------

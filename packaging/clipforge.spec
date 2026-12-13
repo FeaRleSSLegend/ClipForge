@@ -43,6 +43,26 @@ a = Analysis(
     excludes=["tkinter", "matplotlib", "torch", "tensorflow", "IPython", "jupyter", "pytest"],
     noarchive=False,
 )
+# Microsoft's C++ runtime: some packages carry old copies (msvcp140.dll 14.28 from 2020). CTranslate2 is built with
+# a newer compiler and crashes ("access violation" on its first mutex) if an old msvcp140.dll is loaded first.
+# Always ship the build machine's current copies from System32 instead.
+if sys.platform == "win32":
+    import os
+    sys32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    runtime = {"msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll",
+               "msvcp140_codecvt_ids.dll", "vcruntime140.dll", "vcruntime140_1.dll", "concrt140.dll", "vcomp140.dll"}
+    present = {d.lower() for d, *_ in a.binaries if "/" not in d.replace("\\", "/") and d.lower() in runtime}
+    keep = [b for b in a.binaries if not (b[0].lower() in runtime and "/" not in b[0].replace("\\", "/"))]
+    for name in sorted(present | {"msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"}):
+        src = sys32 / name
+        if src.exists():
+            keep.append((name, str(src), "BINARY"))
+            print(f"[clipforge] using {src}")
+        else:
+            print(f"[clipforge] WARNING: {src} not found; keeping the bundled copy")
+            keep += [b for b in a.binaries if b[0].lower() == name]
+    a.binaries = keep
+
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [],

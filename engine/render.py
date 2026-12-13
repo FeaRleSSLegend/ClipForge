@@ -15,7 +15,7 @@ import numpy as np
 from . import captions as cap
 from . import fx
 from .grade import filter_chain
-from .util import FONTS_DIR, ffmpeg_bin, popen, probe, read_json, write_json
+from .util import _NO_WINDOW, FONTS_DIR, ffmpeg_bin, popen, probe, read_json, write_json
 from .vision import Camera, track_subject
 
 DEFAULTS = {
@@ -89,7 +89,7 @@ def _write_audio(src: str, segs, out: str, sr: int = 48000, sfx_times: list[floa
     pieces = []
     for a, b in segs:
         r = subprocess.run([ffmpeg_bin(), "-nostdin", "-v", "error", "-ss", f"{a:.3f}", "-i", src, "-t", f"{b - a:.3f}",
-                            "-vn", "-ac", "2", "-ar", str(sr), "-f", "s16le", "-"], capture_output=True)
+                            "-vn", "-ac", "2", "-ar", str(sr), "-f", "s16le", "-"], capture_output=True, creationflags=_NO_WINDOW)
         x = np.frombuffer(r.stdout, np.int16).reshape(-1, 2).astype(np.float32)
         want = int(round((b - a) * sr))
         if len(x) < want:
@@ -328,6 +328,9 @@ def get_tracks(src, segs, scene_cuts, project_dir: Path, cache_dir: Path | None 
     import threading
 
     key = str(project_dir)
+    hit = _cached_plans(segs, project_dir, profile)   # already worked out: answer at once, no waiting
+    if hit is not None:
+        return hit
     lock = _TRACK_LOCKS.setdefault(key, threading.Lock())
     if priority:
         _PRIORITY[key] = _PRIORITY.get(key, 0) + 1
@@ -337,6 +340,31 @@ def get_tracks(src, segs, scene_cuts, project_dir: Path, cache_dir: Path | None 
     finally:
         if priority:
             _PRIORITY[key] -= 1
+
+
+def _cached_plans(segs, project_dir: Path, profile: str) -> list[dict] | None:
+    """Saved camera plans covering every range, or None if any range still needs working out."""
+    import re as _re
+
+    from .vision import TRACK_VERSION
+    pk = "g" if profile == "gaming" else "c"
+    tdir = project_dir / "tracks"
+    if not tdir.exists():
+        return None
+    cached = []
+    for f in tdir.glob(f"v{TRACK_VERSION}{pk}_*.json"):
+        m = _re.match(rf"v{TRACK_VERSION}{pk}_([\d.]+)_([\d.]+)\.json$", f.name)
+        if m:
+            cached.append((float(m.group(1)), float(m.group(2)), f))
+    cached.sort(key=lambda c: c[1] - c[0])
+    out = []
+    for (a, b) in segs:
+        hit = next((f for (ca, cb, f) in cached if ca <= a + 0.05 and cb >= b - 0.05), None)
+        p = read_json(hit) if hit else None
+        if p is None:
+            return None
+        out.append(p)
+    return out
 
 
 def _get_tracks_locked(src, segs, scene_cuts, project_dir: Path, cache_dir: Path | None = None,

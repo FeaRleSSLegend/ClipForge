@@ -52,14 +52,9 @@ def libs_ok() -> bool:
     """Can the CUDA libraries faster-whisper needs be loaded?"""
     if sys.platform != "win32":
         return has_nvidia()
-    import ctypes
     add_dll_dirs()
-    try:
-        ctypes.WinDLL("cublas64_12.dll")
-        ctypes.WinDLL("cudnn64_9.dll")
-        return True
-    except Exception:
-        return False
+    from .transcribe import _cuda_libs_present
+    return _cuda_libs_present()
 
 
 def status() -> dict:

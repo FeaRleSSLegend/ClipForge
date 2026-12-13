@@ -3,12 +3,15 @@ const $ = (s, el = document) => el.querySelector(s);
 const api = async (path, opts = {}) => {
   const isForm = opts.body instanceof FormData;  // let the browser set the multipart boundary
   let r;
+  const ctl = opts.timeout ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), opts.timeout) : 0;
   try {
-    r = await fetch(path, { ...opts, headers: isForm ? {} : { 'Content-Type': 'application/json' },
+    r = await fetch(path, { ...opts, signal: ctl ? ctl.signal : opts.signal, headers: isForm ? {} : { 'Content-Type': 'application/json' },
       body: opts.body && typeof opts.body !== 'string' && !isForm ? JSON.stringify(opts.body) : opts.body });
   } catch (e) {
-    throw new Error("Can't reach the ClipForge server. Start run.bat (and keep its window open), then refresh.");
-  }
+    if (ctl && ctl.signal.aborted) { const t = new Error('timed out'); t.timeout = true; throw t }
+    throw new Error(window.pywebview ? "ClipForge's engine stopped. Close and reopen ClipForge." : "Can't reach the ClipForge server. Start run.bat (and keep its window open), then refresh.");
+  } finally { clearTimeout(timer) }
   if (!r.ok) {
     let m = r.statusText;
     try { const d = (await r.json()).detail; m = typeof d === 'string' ? d : Array.isArray(d) ? d.map(x => x.msg || JSON.stringify(x)).join('; ') : JSON.stringify(d) } catch (e) {}
@@ -294,7 +297,7 @@ async function loadProject() {
   }
   $('#p_progress').classList.add('hidden'); $('#workspace').classList.remove('hidden');
   if (firstReady || !$('#vid').src) {
-    const v = $('#vid'); v.src = `/api/projects/${S.pid}/video`; $('#vbg').src = v.src;
+    const v = $('#vid'); v.src = `/api/projects/${S.pid}/video`;
     S.words = await api(`/api/projects/${S.pid}/words`);
   }
   renderClipList();
@@ -370,7 +373,13 @@ async function loadTrack() {
   const cid = c.id;
   $('#trackmsg').textContent = 'Finding faces & slides for framing...';
   try {
-    const r = await api(`/api/projects/${S.pid}/track?start=${a}&end=${b}`);
+    let r = null;
+    for (let i = 0; i < 40 && !r; i++) {          // a long first-time framing can take a while: keep asking
+      try { r = await api(`/api/projects/${S.pid}/track?start=${a}&end=${b}`, { timeout: 30000 }) }
+      catch (e) { if (!e.timeout) throw e; $('#trackmsg').textContent = 'Still finding faces & slides for framing...' }
+      if (!S.clip || S.clip.id !== cid) return;
+    }
+    if (!r) throw new Error('took too long');
     if (!S.clip || S.clip.id !== cid) return;
     S.track = { ...r, cid, pid: S.pid };
     const sh = (r.plan && r.plan.shots) || [];
@@ -663,9 +672,9 @@ function timeline() {
 }
 let segIdx = 0;
 function seekClip(t0) { const v = $('#vid'); segIdx = 0; const sg = timeline(); v.currentTime = sg[0][0] + (t0 || 0); syncBg(); tick() }
-function syncBg() { const b = $('#vbg'), v = $('#vid'); if (Math.abs(b.currentTime - v.currentTime) > 0.3) b.currentTime = v.currentTime }
-function togglePlay() { const v = $('#vid'); if (v.paused) { const sg = timeline(); if (v.currentTime < sg[0][0] || v.currentTime > sg[sg.length - 1][1]) seekClip(0); v.play(); $('#vbg').play() } else pauseVid() }
-function pauseVid() { const v = $('#vid'); if (!v) return; v.pause(); $('#vbg').pause() }
+function syncBg() {}   // (the blurred background is drawn from the same video now)
+function togglePlay() { const v = $('#vid'); if (v.paused) { const sg = timeline(); if (v.currentTime < sg[0][0] || v.currentTime > sg[sg.length - 1][1]) seekClip(0); v.play() } else pauseVid() }
+function pauseVid() { const v = $('#vid'); if (!v) return; v.pause() }
 function chunkWords(ws, maxw) {
   const out = []; let cur = [];
   ws.forEach(w => {
